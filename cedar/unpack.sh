@@ -7,6 +7,8 @@ if [ "$#" -ne 0 ]; then
 fi
 
 # Current working directory is the destination Cedar component.
+source ./unpack_lib.sh
+
 echo "Creating directories..."
 rm -rf bin data hopper-aim
 mkdir -p bin
@@ -48,13 +50,8 @@ tar -xzf hopper_flutter.tar.gz -C hopper-aim
 # mode switch); the AP isn't restarted here, since the client applying this
 # update is likely connected through it.
 echo "Updating access point dispatcher script..."
-DISPATCHER_SCRIPT=/etc/NetworkManager/dispatcher.d/50-cedar-ap-psk-only
-if cmp -s 50-cedar-ap-psk-only $DISPATCHER_SCRIPT; then
-    echo "  already up to date, skipping"
-else
-    sudo install -o root -g root -m 755 50-cedar-ap-psk-only $DISPATCHER_SCRIPT
-    echo "  installed $DISPATCHER_SCRIPT"
-fi
+replace_system_file /etc/NetworkManager/dispatcher.d/50-cedar-ap-psk-only 755 \
+    < 50-cedar-ap-psk-only || exit 1
 
 # Board-specific steps, in their own scripts (run with bash: the updater only
 # makes unpack.sh executable).

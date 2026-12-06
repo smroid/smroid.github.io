@@ -26,10 +26,14 @@ cp public_key.pem data/public_key.pem
 openssl rsa -pubin -in data/public_key.pem -noout 2>/dev/null || { echo "ERROR: data/public_key.pem is not a valid RSA public key" >&2; exit 1; }
 
 # Update updater.service with restart configuration (non-fatal if this fails).
+# The new version is written alongside it and renamed into place, so the unit
+# file is never missing or partly written, and is only replaced if it differs.
 echo "Updating updater.service systemd configuration..."
 if sudo bash << 'UPDATEEOF'
+set -e  # This is a separate shell; stop before replacing the file on any error
 SERVICE_FILE="/lib/systemd/system/updater.service"
-TEMP_FILE=$(mktemp)
+TEMP_FILE=$(mktemp /lib/systemd/system/.updater.service.XXXXXX)
+trap 'rm -f "$TEMP_FILE"' EXIT
 
 awk '
     /^(Restart|RestartSec|StartLimitInterval|StartLimitBurst)=/ { next }
@@ -43,14 +47,26 @@ awk '
     }
     { print }
 ' "$SERVICE_FILE" > "$TEMP_FILE"
+chmod 644 "$TEMP_FILE"
 
+if cmp -s "$TEMP_FILE" "$SERVICE_FILE" && [ "$(stat -c %a "$SERVICE_FILE")" = 644 ]; then
+    echo "updater.service already up to date, skipping"
+    exit 0
+fi
+sync "$TEMP_FILE"
 mv "$TEMP_FILE" "$SERVICE_FILE"
+systemctl daemon-reload
+echo "updater.service updated and systemd reloaded"
 UPDATEEOF
 then
-    sudo systemctl daemon-reload
-    echo "updater.service updated and systemd reloaded"
+    :
 else
     echo "Warning: failed to update updater.service, continuing anyway"
 fi
+
+# Write everything unpacked and installed above to storage now, so that a power
+# cut soon after the update can't leave the new files empty.
+echo "Syncing storage..."
+sync
 
 echo "Unpack complete!"

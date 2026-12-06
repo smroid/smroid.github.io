@@ -5,17 +5,13 @@ set -e  # Exit on any error
 # component directory. Items here will typically patch prior Hopper
 # installations.
 
+source ./unpack_lib.sh
+
 # Install the current camera detection script.
 # TODO: remove once the October 2026 Radxa zygote SD cards are used up: units
 # made from them have a camera detection script and unit lacking these fixes.
 echo "Updating camera detection script..."
-DETECT_SCRIPT=/usr/local/bin/detect-camera.py
-if cmp -s detect-camera-radxa.py $DETECT_SCRIPT; then
-    echo "  already up to date, skipping"
-else
-    sudo install -m 755 detect-camera-radxa.py $DETECT_SCRIPT
-    echo "  installed $DETECT_SCRIPT"
-fi
+replace_system_file /usr/local/bin/detect-camera.py 755 < detect-camera-radxa.py || exit 1
 
 # Camera detection runs once per boot: its unit stays active once run, so
 # restarting cedar.service (which Wants= it) doesn't re-run it mid-session.
@@ -27,7 +23,8 @@ if [ ! -f $UNIT ]; then
 elif grep -q "^RemainAfterExit=yes" $UNIT; then
     echo "  already up to date, skipping"
 else
-    sudo sed -i 's/^Type=oneshot$/Type=oneshot\nRemainAfterExit=yes/' $UNIT
+    unit=$(sed 's/^Type=oneshot$/Type=oneshot\nRemainAfterExit=yes/' $UNIT) &&
+        [ -n "$unit" ] && replace_system_file $UNIT <<< "$unit" || true
     if grep -q "^RemainAfterExit=yes" $UNIT; then
         sudo systemctl daemon-reload
         echo "  added RemainAfterExit=yes"
@@ -41,7 +38,8 @@ fi
 # TODO: remove once the October 2026 Radxa zygote SD cards are used up.
 echo "Updating root filesystem commit interval..."
 if grep -q "commit=" /etc/fstab; then
-    sudo sed -i -E 's/,commit=[0-9]+//' /etc/fstab
+    fstab=$(sed -E 's/,commit=[0-9]+//' /etc/fstab) && [ -n "$fstab" ] &&
+        replace_system_file /etc/fstab <<< "$fstab" || exit 1
     echo "  removed commit= from /etc/fstab"
 else
     echo "  already up to date, skipping"
@@ -57,7 +55,8 @@ echo "Disabling online discard on the root filesystem..."
 if grep -qE "\s/\s+ext4\s+\S*nodiscard" /etc/fstab; then
     echo "  already up to date, skipping"
 else
-    sudo sed -i -E '/\s\/\s+ext4\s/{/nodiscard/!s/defaults/defaults,nodiscard/}' /etc/fstab
+    fstab=$(sed -E '/\s\/\s+ext4\s/{/nodiscard/!s/defaults/defaults,nodiscard/}' /etc/fstab) &&
+        [ -n "$fstab" ] && replace_system_file /etc/fstab <<< "$fstab" || true
     if grep -qE "\s/\s+ext4\s+\S*nodiscard" /etc/fstab; then
         echo "  added nodiscard to /etc/fstab"
     else
@@ -89,7 +88,8 @@ AHO=/usr/lib/armbian/armbian-hardware-optimization
 if [ ! -f $AHO ]; then
     echo "  not found, skipping"
 elif grep -qE "^\s*add_usb_storage_quirks &$" $AHO; then
-    sudo sed -i -E 's/^(\s*)add_usb_storage_quirks &$/\1: # add_usb_storage_quirks: disabled for Hopper/' $AHO
+    aho=$(sed -E 's/^(\s*)add_usb_storage_quirks &$/\1: # add_usb_storage_quirks: disabled for Hopper/' $AHO) &&
+        [ -n "$aho" ] && replace_system_file $AHO 755 <<< "$aho" || true
     if grep -qE "^\s*add_usb_storage_quirks &$" $AHO; then
         echo "Warning: could not update $AHO, continuing anyway"
     else

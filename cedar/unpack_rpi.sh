@@ -5,6 +5,8 @@ set -e  # Exit on any error
 # component directory. They bring older Hopper units' system configuration up
 # to date, and apply Raspberry Pi specific settings.
 
+source ./unpack_lib.sh
+
 # Update WiFi access point configuration if it exists.
 echo "Updating WiFi access point configuration..."
 if sudo nmcli con show cedar-ap > /dev/null 2>&1; then
@@ -17,11 +19,8 @@ fi
 
 # Update cedar.service with restart configuration (non-fatal if this fails).
 echo "Updating cedar.service systemd configuration..."
-if sudo bash << 'UPDATEEOF'
-SERVICE_FILE="/lib/systemd/system/cedar.service"
-TEMP_FILE=$(mktemp)
-
-awk '
+SERVICE_FILE=/lib/systemd/system/cedar.service
+if service=$(sudo awk '
     /^(Restart|RestartSec|StartLimitInterval|StartLimitBurst)=/ { next }
     /^ExecStart=/ {
         print
@@ -32,13 +31,10 @@ awk '
         next
     }
     { print }
-' "$SERVICE_FILE" > "$TEMP_FILE"
-
-mv "$TEMP_FILE" "$SERVICE_FILE"
-UPDATEEOF
-then
-    sudo systemctl daemon-reload
-    echo "cedar.service updated and systemd reloaded"
+' $SERVICE_FILE) && [ -n "$service" ] && replace_system_file $SERVICE_FILE <<< "$service"; then
+    if [ $REPLACED -eq 1 ]; then
+        sudo systemctl daemon-reload
+    fi
 else
     echo "Warning: failed to update cedar.service, continuing anyway"
 fi
@@ -78,14 +74,13 @@ fi
 
 # Enable IMX290/IMX462 High Conversion Gain mode via kernel module parameter.
 echo "Enabling IMX290/IMX462 High Conversion Gain mode..."
-sudo bash -c 'cat > /etc/modprobe.d/imx290.conf <<EOF
+replace_system_file /etc/modprobe.d/imx290.conf <<'EOF' || exit 1
 options imx290 hcg_mode=1
-EOF'
-echo "  Written /etc/modprobe.d/imx290.conf"
+EOF
 
 # Configure brcmfmac WiFi driver options for AP mode stability.
 echo "Configuring brcmfmac WiFi driver options for AP mode stability..."
-sudo bash -c 'cat > /etc/modprobe.d/brcmfmac.conf <<EOF
+replace_system_file /etc/modprobe.d/brcmfmac.conf <<'EOF' || exit 1
 # Disable P2P (bit 4) to work around raspberrypi/linux issue #7033: iOS 18.6+
 # ANQP action frames trigger a NULL deref in brcmf_p2p_send_action_frame that
 # cascades into an SDIO backplane crash. roamoff=1 avoids background roaming
@@ -95,8 +90,7 @@ sudo bash -c 'cat > /etc/modprobe.d/brcmfmac.conf <<EOF
 # cannot complete WPA2 association to our AP.
 options brcmfmac roamoff=1
 options brcmfmac feature_disable=0x2010
-EOF'
-echo "  Written /etc/modprobe.d/brcmfmac.conf"
+EOF
 
 # Pin ARM clock to avoid clock-stepping (see wifi.md).
 if ! grep -q "BEGIN thermal clock pin" /boot/firmware/config.txt; then
